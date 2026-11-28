@@ -89,6 +89,34 @@ const {chromium}=require('playwright');
   // Publishing the new frontend before activation keeps the legacy app available.
   const fallback=await browser.newContext();await fallback.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',body:mock}));await fallback.route('**/test-rpc',r=>r.fulfill({json:{data:{enabled:false},error:null}}));await fallback.route('**/legacy.html*',r=>r.fulfill({contentType:'text/html',body:'<h1>Version actuelle</h1>'}));const old=await fallback.newPage();await old.goto(url);await old.getByRole('heading',{name:'Version actuelle'}).waitFor();assert(old.url().includes('/legacy.html'));await fallback.close();
   console.log('PASS one-family selector hidden and pre-activation legacy fallback');
+  await as(null,'postgres');
+  await db.exec(fs.readFileSync(path.join(__dirname,'../supabase/migrations/2026112801_multiple_lists.sql'),'utf8'));
+  const mobile = await browser.newContext({viewport:{width:390,height:844}});
+  await mobile.addInitScript(()=>{window.TEST_USER=1});
+  await mobile.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',body:mock}));
+  const listsPage = await mobile.newPage();
+  await listsPage.goto(url);
+  await listsPage.getByRole('heading',{name:'Cher Père Noël…'}).waitFor();
+  await listsPage.getByRole('button',{name:'Menu',exact:true}).click();
+  await listsPage.locator('#mainNav [data-tab=mine]').click();
+  await listsPage.getByRole('heading',{name:'Mes listes',exact:true}).waitFor();
+  await listsPage.getByText('Créer une liste',{exact:true}).click();
+  await listsPage.locator('#createList input').fill('Liste mobile');
+  await listsPage.locator('#createList button').click();
+  await listsPage.getByRole('heading',{name:'Liste mobile',exact:true}).waitFor();
+  await listsPage.locator('#gift input[name=title]').fill('Une idée mobile');
+  await listsPage.locator('#giftSubmit').click();
+  await listsPage.getByRole('heading',{name:'Une idée mobile',exact:true}).waitFor();
+  await listsPage.getByText('Copier ou déplacer',{exact:true}).click();
+  await listsPage.getByRole('button',{name:'Copier',exact:true}).click();
+  await listsPage.getByText('Idée copiée.',{exact:true}).waitFor();
+  await listsPage.getByText('Choisir les familles qui voient cette liste',{exact:true}).click();
+  await listsPage.locator('#visibility input').first().check();
+  await listsPage.locator('#visibility button').click();
+  await listsPage.getByText('Familles mises à jour.',{exact:true}).waitFor();
+  assert(await listsPage.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  await mobile.close();
+  console.log('PASS mobile multiple-list creation, copy and sharing');
  }finally{await browser.close();await new Promise(r=>server.close(r));await db.close();}
 })().catch(e=>{console.error(e);process.exit(1)});
 
