@@ -34,7 +34,7 @@ Les listes existantes deviennent « Liste principale ». Leurs identifiants rest
 
 ## 3. Publier l’interface
 
-Fusionne la pull request dans `main`. Dans GitHub, ouvre **Actions** et attends la fin du déploiement GitHub Pages. Recharge ensuite [Lé Kdo 2 Noyel](https://anlito.github.io/noel/) et ouvre **Menu → Mes listes**. Si l’application a été installée sur ton téléphone, ferme-la et ouvre-la de nouveau.
+Dans la pull request, clique sur **Ready for review**, puis fusionne-la dans `main`. Dans GitHub, ouvre **Actions** et attends la fin du déploiement GitHub Pages. Recharge ensuite [Lé Kdo 2 Noyel](https://anlito.github.io/noel/) et ouvre **Menu → Mes listes**. Si l’application a été installée sur ton téléphone, ferme-la et ouvre-la de nouveau.
 
 ## 4. Vérifier avec des comptes de test
 
