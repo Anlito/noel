@@ -9,6 +9,10 @@
  let actions={},forms={};
  const action=(name,fn)=>{actions[name]=fn;return 'data-action="'+name+'"';};
  const button=(label,name,fn,cls='secondary')=>'<button type="button" class="'+cls+'" '+action(name,fn)+'>'+label+'</button>';
+ const multipleLists=()=>window.NOEL_STATUS?.multiple_lists===true;
+ const listTitle=l=>l.title||'Liste principale';
+ const uniqueChildren=lists=>[...new Map(lists.filter(l=>l.child_id).sort((a,b)=>Number(!!a.is_primary)-Number(!!b.is_primary)).map(l=>[l.child_id,l])).values()];
+ const relatedLists=l=>boot.lists.filter(x=>x.owner_id===l.owner_id&&x.child_id===l.child_id&&x.id!==l.id);
  const toggleClass=enabled=>'ghost '+(enabled?'action-remove':'action-add');
  const rpc=async(name,args)=>{const {data,error}=await db.rpc(name,args);if(error||data?.error)throw Error(error?.message||data.error);return data;};
  const read=(kind,id=null)=>rpc('mf_read',{p_kind:kind,p_family:family?.id||null,p_id:id});
@@ -40,7 +44,7 @@
  function bind(){
   const offeringsSelect=$('offeringsSelect');if(offeringsSelect)offeringsSelect.onchange=()=>busy(offeringsSelect,async()=>{sharedOwner=offeringsSelect.value||null;await render();$('offeringsSelect')?.focus({preventScroll:true});});
   screen.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>busy(b,()=>actions[b.dataset.action]?.(b)));
-  screen.querySelectorAll('form[id]').forEach(f=>f.onsubmit=e=>{e.preventDefault();busy(f.querySelector('[type=submit]')||f.querySelector('button'),()=>forms[f.id]?.(new FormData(f),f));});
+  screen.querySelectorAll('form[id]').forEach(f=>f.onsubmit=e=>{e.preventDefault();busy(e.submitter||f.querySelector('[type=submit]')||f.querySelector('button'),()=>forms[f.id]?.(new FormData(f),f,e));});
   screen.querySelectorAll('.description-toggle').forEach(b=>{const p=b.previousElementSibling;b.classList.toggle('hidden',p.scrollHeight<=p.clientHeight+1);b.onclick=()=>{const open=b.getAttribute('aria-expanded')!=='true';b.setAttribute('aria-expanded',open);p.classList.toggle('expanded',open);b.textContent=open?'Voir moins':'Voir plus';};});
   screen.querySelectorAll('[data-eye]').forEach(b=>b.onclick=()=>{const input=$(b.dataset.eye);const show=input.type==='password';input.type=show?'text':'password';b.setAttribute('aria-label',show?'Masquer le code':'Afficher le code');b.setAttribute('aria-pressed',show);});
  }
@@ -57,8 +61,10 @@
    else if(page==='join')html=joinView();
    else if(page==='create')html=createView();
    else if(page==='account')html=accountView();
+   else if(page==='mine'&&multipleLists())html=collectionView();
    else if(page==='mine'){selected=boot.lists.find(x=>!x.child_id&&x.owner)?.id;page='list';html=await listView();}
    else if(page==='list')html=await listView();
+   else if(page==='child-lists'&&multipleLists())html=collectionView(selected);
    else if(page==='children')html=childrenView();
    else if(page==='offerings')html=await offeringsView();
    else if(page==='family-admin')html=await adminView();
@@ -121,11 +127,59 @@
  }
  function homeView(){
   const mine=boot.lists,others=context.lists.filter(l=>!l.manage);
-  const cards=lists=>'<div class="people-grid">'+lists.map(l=>'<button type="button" class="person-card" '+action('list-'+l.id,()=>go('list',l.id))+'><span class="avatar">'+avatar(l.avatar)+'</span><span class="person-name">'+esc(l.name)+'</span><span class="person-card-bottom"><span>'+l.count+' idée'+(l.count>1?'s':'')+'</span><span aria-hidden="true">›</span></span></button>').join('')+'</div>';
-  const draw=query=>{const q=query.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();const filter=l=>l.name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().includes(q);return '<h2>Mes listes</h2><p class="muted">Ajoute des idées sur les listes que tu gères (toi, kids…)</p>'+cards(mine.filter(filter))+'<h2>Toutes les listes ('+others.filter(filter).length+')</h2><p class="muted">Découvre les listes et réserve des idées.</p>'+cards(others.filter(filter))+(others.length?'':'<p>Aucune autre liste partagée pour le moment.</p>');};
+  const cards=lists=>'<div class="people-grid">'+lists.map(l=>'<button type="button" class="person-card" '+action('list-'+l.id,()=>go('list',l.id))+'><span class="avatar">'+avatar(l.avatar)+'</span><span class="person-name">'+esc(l.name)+'</span>'+(multipleLists()?'<span class="muted">'+esc(listTitle(l))+'</span>':'')+'<span class="person-card-bottom"><span>'+l.count+' idée'+(l.count>1?'s':'')+'</span><span aria-hidden="true">›</span></span></button>').join('')+'</div>';
+  const draw=query=>{const q=query.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();const filter=l=>(l.name+(multipleLists()?' '+listTitle(l):'')).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().includes(q);return '<h2>Mes listes</h2><p class="muted">Ajoute des idées sur les listes que tu gères (toi, kids…)</p>'+cards(mine.filter(filter))+'<h2>Toutes les listes ('+others.filter(filter).length+')</h2><p class="muted">Découvre les listes et réserve des idées.</p>'+cards(others.filter(filter))+(others.length?'':'<p>Aucune autre liste partagée pour le moment.</p>');};
   actions.searchBind=()=>{};
   setTimeout(()=>{const input=$('familySearch');if(input)input.oninput=()=>{$('familyLists').innerHTML=draw(input.value);bind();};},0);
-  return heading('Cher Père Noël…')+'<label class="family-search">Trouver une liste<input type="search" id="familySearch" placeholder="Saisissez un prénom" autocomplete="off"></label><div id="familyLists">'+draw('')+'</div>';
+  return heading('Cher Père Noël…')+'<label class="family-search">Trouver une liste<input type="search" id="familySearch" placeholder="Prénom ou nom de liste" autocomplete="off"></label><div id="familyLists">'+draw('')+'</div>';
+ }
+
+ function collectionView(childId=null){
+  const lists=boot.lists.filter(l=>childId?l.child_id===childId:!l.child_id&&l.owner);
+  const child=lists.find(l=>l.is_primary)||lists[0];
+  if(childId&&!child)return heading('Listes indisponibles');
+  forms.createList=async data=>{
+   const result=await write('list-create',childId,{title:data.get('title')});
+   await refresh();await go('list',result.id);
+  };
+  const create=!childId||child.owner?'<details class="panel add-form"><summary>Créer une liste</summary><form id="createList"><label>Nom de la liste<input name="title" required maxlength="60"></label><button type="submit">Créer la liste</button></form></details>':'';
+  return heading(childId?'Listes de '+child.name:'Mes listes')+
+   (childId?button('← Mes enfants','back-children',()=>go('children'),'ghost'):'')+
+   create+'<div class="people-grid">'+lists.map(l=>'<button type="button" class="person-card" '+action('open-'+l.id,()=>go('list',l.id))+'><span class="person-name">'+esc(listTitle(l))+'</span><span>'+l.count+' idée'+(l.count===1?'':'s')+'</span></button>').join('')+'</div>';
+ }
+
+ function listSettings(list){
+  const back=()=>list.child_id?go('child-lists',list.child_id):go('mine');
+  let html=button(list.child_id?'← Listes de '+esc(list.name):'← Mes listes','back-lists',back,'ghost');
+  if(!list.owner)return html;
+  forms.renameList=async data=>{
+   await write('list-rename',list.id,{title:data.get('title')});
+   await refresh();await render();status('Liste renommée.');
+  };
+  forms.duplicateList=async data=>{
+   const result=await write('list-duplicate',list.id,{title:data.get('title')});
+   await refresh();await go('list',result.id);status('Liste dupliquée.');
+  };
+  const remove=relatedLists(list).length?button('Supprimer la liste','delete-list',async()=>{
+   if(!await confirmAction('Supprimer cette liste ?', 'Ses idées et les réservations associées seront supprimées.'))return;
+   await write('list-delete',list.id);await refresh();await back();
+  },'ghost action-remove'):'';
+  return html+'<details class="panel"><summary>Gérer cette liste</summary>'+
+   '<form id="renameList"><label>Nom de la liste<input name="title" required maxlength="60" value="'+esc(listTitle(list))+'"></label><button type="submit">Renommer</button></form>'+
+   '<form id="duplicateList"><label>Nom de la copie<input name="title" required maxlength="60" value="'+esc(('Copie de '+listTitle(list)).slice(0,60))+'"></label><button type="submit">Dupliquer les idées</button></form>'+remove+'</details>';
+ }
+
+ function giftTransfer(list,gift,destinations){
+  if(!destinations.length)return '';
+  const id='transfer-'+gift.id;
+  forms[id]=async(data,form,event)=>{
+   const mode=event.submitter?.value;
+   await write('gift-transfer',list.id,{gift_id:gift.id,list_id:data.get('list'),mode});
+   await refresh();await render();status(mode==='move'?'Idée déplacée.':'Idée copiée.');
+  };
+  return '<details class="panel"><summary>Copier ou déplacer</summary><form id="'+id+'"><label>Liste de destination<select name="list" required>'+
+   destinations.map(l=>'<option value="'+esc(l.id)+'">'+esc(listTitle(l))+'</option>').join('')+
+   '</select></label><div class="form-actions"><button type="submit" value="copy">Copier</button><button type="submit" value="move">Déplacer</button></div></form></details>';
  }
 
  function reservationStatus(g){
@@ -138,17 +192,23 @@
  function preferenceField(g={}){return check('preference','Ce cadeau est un de mes favoris',!!g.preference,'true');}
  function giftFields(g={}){return '<label>Nom du cadeau<input name="title" required maxlength="120" value="'+esc(g.title)+'"></label><label>Description<textarea name="description" maxlength="1000">'+esc(g.description)+'</textarea></label><label>Lien boutique (facultatif)<input type="url" name="url" maxlength="2048" value="'+esc(g.url)+'"></label>'+(window.NOEL_STATUS?.gift_preference?preferenceField(g):'')+(window.NOEL_STATUS?.second_hand?check('second_hand','Seconde main acceptée',g.second_hand===true,'true'):'');}
  async function listView(){
-  const list=await read('list',selected);if(window.NOEL_STATUS?.gift_preference)list.gifts.sort((a,b)=>Number(!!b.preference)-Number(!!a.preference)||a.title.localeCompare(b.title,'fr'));let editing=null;
+  const list=await read('list',selected);const destinations=multipleLists()&&list.manage?relatedLists(list):[];if(window.NOEL_STATUS?.gift_preference)list.gifts.sort((a,b)=>Number(!!b.preference)-Number(!!a.preference)||a.title.localeCompare(b.title,'fr'));let editing=null;
   forms.gift=async data=>{await write('gift-save',list.id,{gift_id:editing,title:data.get('title'),description:data.get('description'),url:data.get('url'),...(window.NOEL_STATUS?.gift_preference?{preference:data.get('preference')==='true'?1:0}:{}),...(window.NOEL_STATUS?.second_hand?{second_hand:data.get('second_hand')==='true'}:{})});await refresh();await render();};
   forms.visibility=async(data,form)=>{await write('publish',list.id,{families:data.getAll('families')});await refresh();await render();status('Familles mises à jour.');};
-  let html=heading(list.manage?(list.child_id?'Liste de '+list.name:'Ma liste de cadeaux'):'Liste de '+list.name);
-  if(list.owner&&boot.families.length>1){html+='<details class="panel list-sharing"><summary>Choisir les familles qui voient cette liste</summary><p>La même liste et les mêmes réservations sont communes aux familles sélectionnées.</p><form id="visibility">'+boot.families.map(f=>check('families',f.name,list.families.includes(f.id),f.id)).join('')+'<button type="submit">Enregistrer</button></form></details>';}
+  let html=heading(multipleLists()?listTitle(list):list.manage?(list.child_id?'Liste de '+list.name:'Ma liste de cadeaux'):'Liste de '+list.name);
+  if(multipleLists()){
+   if(list.child_id||!list.manage)html+='<p class="muted">'+esc(list.name)+'</p>';
+   if(list.manage)html+=listSettings(list);
+   if(list.owner&&list.child_id&&list.families.includes(family.id))html+=childManagers(list);
+  }
+  if(list.owner&&(multipleLists()||boot.families.length>1)){html+='<details class="panel list-sharing"><summary>Choisir les familles qui voient cette liste</summary><p>La même liste et les mêmes réservations sont communes aux familles sélectionnées.</p><form id="visibility">'+boot.families.map(f=>check('families',f.name,list.families.includes(f.id),f.id)).join('')+'<button type="submit">Enregistrer</button></form></details>';}
   else if(list.owner&&list.child_id){html+='<article class="list-sharing"><h2>Visibilité de la liste</h2><form id="visibility">'+check('families','Afficher cette liste dans '+family.name,list.families.includes(family.id),family.id)+'<button type="submit">Enregistrer</button></form></article>';}
 
   if(!list.manage)html+='<p class="gift-privacy-note">🎁 Surprise garantie ! Le destinataire ne voit pas les cadeaux réservés.</p>';
   if(list.manage)html+='<details class="panel add-form" id="giftComposer" '+(!list.gifts.length?'open':'')+'><summary>Ajouter une idée</summary><form id="gift">'+giftFields()+'<button type="submit" id="giftSubmit">Ajouter l’idée</button></form></details>';
   html+=list.gifts.map(g=>{
    let controls=list.manage?button('Modifier','edit-'+g.id,()=>{editing=g.id;$('giftComposer').open=true;const f=$('gift');for(const k of ['title','description','url'])f.elements[k].value=g[k];if(f.elements.second_hand)f.elements.second_hand.checked=g.second_hand===true;if(f.elements.preference)f.elements.preference.checked=!!g.preference;$('giftSubmit').textContent='Enregistrer';f.scrollIntoView({block:'center',behavior:'smooth'});})+button('Supprimer','delete-'+g.id,async()=>{if(await confirmAction('Supprimer l’idée ?',g.title)){await write('gift-delete',list.id,{gift_id:g.id});await refresh();await render();}},'ghost'):'';
+   if(list.manage&&multipleLists())controls+=giftTransfer(list,g,destinations);
    if(!list.manage||list.child_id&&window.NOEL_STATUS?.child_reservations&&context.lists.some(l=>l.id===list.id))controls+='<div class="gift-reservation-actions">'+(g.reserved?reservationStatus(g)+(g.mine?button('Annuler ma réservation','release-'+g.id,async()=>{if(await confirmAction('Annuler la réservation ?',g.title)){await write('release',g.id);await render();}},'ghost action-remove'):''):button('Je prends ce cadeau','reserve-'+g.id,async()=>{await write('reserve',g.id);await render();}))+'</div>';
    return giftCard(g,controls);
   }).join('');
@@ -170,16 +230,19 @@
   if(emailRecoveryEnabled)forms.email=async data=>{const {data:r,error}=await db.functions.invoke('family-account',{body:{action:'set-email',email:data.get('email'),password:data.get('emailSecret')}});if(error)throw Error(r?.message||'Vérification indisponible. Contacte le support.');status(r.message);};
   return heading('Mon compte')+'<article class="account-form"><p>Identifiant de connexion : <strong>'+esc(boot.account.login)+'</strong></p><p class="subtle">Changer ton prénom affiché ne change pas ton identifiant.</p><form id="profile"><label>Prénom affiché<input name="name" value="'+esc(boot.account.name)+'" required maxlength="60"></label><p>Mon avatar</p><div class="avatar-picker">'+Object.keys(NOEL_AVATARS).map((a,i)=>'<button type="button" aria-label="Choisir '+esc(a)+'" aria-pressed="'+(a===boot.account.avatar)+'" '+action('avatar-'+i,b=>{$('profile').dataset.avatar=a;screen.querySelectorAll('.avatar-picker button').forEach(x=>x.setAttribute('aria-pressed',x===b));})+'>'+avatar(a)+'</button>').join('')+'</div><button type="submit">Enregistrer mon profil</button></form></article>'+(emailRecoveryEnabled?'<article class="account-form"><h2>Récupérer mon compte</h2><p>'+(boot.account.verified_at?'Adresse vérifiée : '+esc(boot.account.recovery_email):'Ajoute une adresse e-mail pour récupérer ton code personnel si tu l’oublies.')+'</p><form id="email"><label>Adresse e-mail<input name="email" type="email" required maxlength="254" autocomplete="email"></label>'+password('emailSecret','Ton code personnel actuel')+'<button type="submit">Vérifier cette adresse</button></form><p class="subtle">Un lien sera envoyé. L’adresse devient utilisable pour la récupération après confirmation.</p></article>':'<article class="account-form"><h2>Récupérer mon compte</h2><p>Code personnel oublié ? Contacte Thomas en lui indiquant ton identifiant. Après vérification de ton identité, il pourra réinitialiser ton code personnel.</p><p>Garde ton compte actuel : pas besoin d’en créer un nouveau.</p></article>');
  }
- function childrenView(){
-  forms.child=async data=>{const r=await write('child-create',null,{name:data.get('name')});let publicationError=null;if(data.get('publish')==='true'){try{await write('publish',r.id,{families:[family.id]});}catch(e){publicationError=e;}}await refresh();await go('list',r.id);if(publicationError)status('L’enfant est créé, mais sa liste n’a pas pu être partagée : '+publicationError.message,true);};
-  const kids=boot.lists.filter(l=>l.child_id);
-  return heading('Mes enfants','Une seule liste par enfant, à partager avec les familles de ton choix.')+'<article><form id="child"><label>Prénom de l’enfant<input name="name" required maxlength="60"></label>'+check('publish','Afficher sa liste dans '+family.name,true,'true')+'<button type="submit">Ajouter un enfant</button></form></article>'+kids.map(l=>{
-   const manage=button('Gérer sa liste','child-'+l.id,()=>go('list',l.id));
-   const ownerActions=l.owner?button('Modifier son profil','child-edit-'+l.id,()=>childEdit(l),'ghost')+button('Supprimer l’enfant','child-delete-'+l.id,async()=>{if(await confirmAction('Supprimer cet enfant ?', 'La liste de '+l.name+' sera supprimée dans toutes les familles.')){await write('child-delete',l.id);await refresh();await render();}},'ghost child-remove'):'';
-   const sharing=l.owner?'<details class="child-sharing"><summary>Partager la gestion dans '+esc(family.name)+'</summary><p>Le gestionnaire peut modifier la liste commune'+(window.NOEL_STATUS?.child_reservations?' et réserver des cadeaux.':' et ne voit pas ses réservations.')+'</p><div class="child-share-members">'+context.members.filter(m=>m.id!==user.id).map(m=>{
+ function childManagers(l){
+  return '<details class="child-sharing"><summary>Partager la gestion dans '+esc(family.name)+'</summary><p>Le gestionnaire peut modifier cette liste'+(window.NOEL_STATUS?.child_reservations?' et réserver des cadeaux.':' et ne voit pas ses réservations.')+'</p><div class="child-share-members">'+context.members.filter(m=>m.id!==user.id).map(m=>{
     const enabled=context.managers.some(x=>x.list_id===l.id&&x.user_id===m.id);
     return '<div class="child-share-member"><span>'+esc(m.name)+'</span>'+button(enabled?'Retirer l’accès':'Donner accès','manager-'+l.id+'-'+m.id,async()=>{await write('manager',l.id,{user_id:m.id,enabled:!enabled});await refresh();await render();},toggleClass(enabled))+'</div>';
-   }).join('')+'</div></details>':'<p class="muted">Liste partagée avec moi.</p>';
+   }).join('')+'</div></details>';
+ }
+ function childrenView(){
+  forms.child=async data=>{const r=await write('child-create',null,{name:data.get('name')});let publicationError=null;if(data.get('publish')==='true'){try{await write('publish',r.id,{families:[family.id]});}catch(e){publicationError=e;}}await refresh();await go('list',r.id);if(publicationError)status('L’enfant est créé, mais sa liste n’a pas pu être partagée : '+publicationError.message,true);};
+  const kids=uniqueChildren(boot.lists);
+  return heading('Mes enfants',multipleLists()?'': 'Une seule liste par enfant, à partager avec les familles de ton choix.')+'<article><form id="child"><label>Prénom de l’enfant<input name="name" required maxlength="60"></label>'+check('publish','Afficher sa liste dans '+family.name,true,'true')+'<button type="submit">Ajouter un enfant</button></form></article>'+kids.map(l=>{
+   const manage=button(multipleLists()?'Gérer ses listes':'Gérer sa liste','child-'+l.id,()=>multipleLists()?go('child-lists',l.child_id):go('list',l.id));
+   const ownerActions=l.owner?button('Modifier son profil','child-edit-'+l.id,()=>childEdit(l),'ghost')+button('Supprimer l’enfant','child-delete-'+l.id,async()=>{if(await confirmAction('Supprimer cet enfant ?', 'Les listes de '+l.name+' seront supprimées dans toutes les familles.')){await write('child-delete',l.id);await refresh();await render();}},'ghost child-remove'):'';
+   const sharing=l.owner&&!multipleLists()?childManagers(l):l.owner?'':'<p class="muted">Liste partagée avec moi.</p>';
    return '<article class="child-card"><h2>'+avatar(l.avatar)+' '+esc(l.name)+'</h2><div class="child-actions">'+manage+ownerActions+'</div>'+sharing+'</article>';
   }).join('');
  }
@@ -228,9 +291,9 @@
   return heading('Gérer ma famille',family.name)+button('Suivi des cadeaux','giftMonitoring',()=>go('admin-gifts'))+(window.NOEL_STATUS?.list_export?'<article class="list-export"><h2>Exporter les listes</h2><p>Télécharge les listes et idées cadeaux partagées dans cette famille, y compris les listes vides. Le fichier contient les descriptions, liens, favoris et préférences de seconde main. Il ne contient pas les réservations.</p>'+button('Exporter les listes en CSV','exportLists',exportLists)+'</article>':'')+(window.NOEL_STATUS?.family_options?'<article><h2>Options de la famille</h2><p>Choisis les rubriques visibles dans le menu de cette famille. Les données restent conservées si tu désactives une option.</p><form id="familyOptions">'+check('meals','Les repas',family.options?.meals!==false,'true')+check('santa','Secret Santa',family.options?.santa!==false,'true')+'<button type="submit">Enregistrer les options</button></form></article>':'')+(window.NOEL_STATUS?.family_year?'<article><h2>Année de Noël</h2><form id="familyYear"><label>Année<input type="number" name="year" required min="2000" max="2100" step="1" value="'+family.year+'"></label><button type="submit">Enregistrer l’année</button></form></article>':'')+'<article><h2>Inviter mes proches</h2><p>Code famille : <strong id="familyCode">'+esc(admin.invite_code)+'</strong></p>'+button('Copier le code','copyCode',async()=>{await navigator.clipboard.writeText(admin.invite_code);status('Code copié.');})+'<p class="subtle">Ce code permet de rejoindre la famille. Partage-le uniquement avec tes proches.</p></article><article><h2>Personnaliser</h2><form id="settings">'+familyFields()+(family.ornament==='photo'?'<p>La boule photo de votre famille est conservée.</p>':'')+'<button type="submit">Enregistrer</button></form></article><h2>Les membres</h2>'+context.members.map(m=>'<article class="member-card"><div><strong>'+esc(m.name)+'</strong><p>'+ (m.role==='admin'?'Administrateur':'Membre')+(m.organizer?' · Organisateur Secret Santa':'')+'</p></div><div class="member-actions">'+button(m.role==='admin'?'Passer membre':'Nommer administrateur','role-'+m.id,async()=>{if(await confirmAction('Modifier le rôle de '+m.name+' ?','Ce changement concerne uniquement cette famille.')){await write('member',m.id,{role:m.role==='admin'?'member':'admin',organizer:m.organizer});await refresh();await render();}},'ghost')+button(m.organizer?'Retirer l’organisation':'Déléguer le Secret Santa','organizer-'+m.id,async()=>{await write('member',m.id,{role:m.role,organizer:!m.organizer});await refresh();await render();},toggleClass(m.organizer))+button('Retirer de la famille','remove-'+m.id,async()=>{if(await confirmAction('Retirer '+m.name+' de cette famille ?','Son compte et ses listes dans les autres familles seront conservés.')){await write('member',m.id,{remove:true});await refresh();await go('home');}},'ghost member-remove')+'</div></article>').join('');
  }
  async function adminGiftsView(){const rows=await read('admin-gifts');return heading('Suivi des cadeaux','Les listes que tu gères restent masquées pour préserver la surprise.')+rows.map(g=>'<p>Pour '+esc(g.recipient)+'</p>'+giftCard(g,g.reserved?reservationStatus(g):'<p>Disponible</p>')).join('');}
- const people=()=>[...context.members.map(m=>({...m,user_id:m.id})),...context.lists.filter(l=>l.child_id).map(l=>({id:l.child_id,child_id:l.child_id,name:l.name}))];
+ const people=()=>[...context.members.map(m=>({...m,user_id:m.id})),...uniqueChildren(context.lists).map(l=>({id:l.child_id,child_id:l.child_id,name:l.name}))];
  async function mealsView(){
-  let editingKey=null;const data=await read('meals'),members=people(),kids=boot.lists.filter(l=>l.child_id&&l.owner&&l.families.includes(family.id));
+  let editingKey=null;const data=await read('meals'),members=people(),kids=uniqueChildren(boot.lists.filter(l=>l.owner&&l.families.includes(family.id)));
   forms.meal=async data=>{const payload=Object.fromEntries(data);payload.key=editingKey;if(payload.starts_at)payload.starts_at=new Date(payload.starts_at).toISOString();await write('meal-save',null,payload);await render();};
   return heading('Les repas de famille',family.name)+(family.role==='admin'?'<details class="panel add-form" id="mealComposer"><summary>Ajouter un repas</summary><form id="meal"><label>Titre<input name="title" required maxlength="100"></label><label>Date et heure<input name="starts_at" type="datetime-local"></label><button type="submit">Ajouter</button></form></details>':'')+data.meals.map((m,i)=>{const attendance=data.attendance.filter(a=>a.meal_key===m.key),attending=attendance.some(a=>a.user_id===user.id);return '<article class="meal-card"><h2>'+esc(m.title)+'</h2>'+(family.role==='admin'?'<div class="meal-admin-actions">'+button('Modifier','editMeal-'+i,()=>{editingKey=m.key;$('mealComposer').open=true;const f=$('meal');f.elements.title.value=m.title;f.elements.starts_at.value=m.starts_at?new Date(new Date(m.starts_at)-new Date(m.starts_at).getTimezoneOffset()*60000).toISOString().slice(0,16):'';f.scrollIntoView({block:'center'});},'ghost')+button('Supprimer','deleteMeal-'+i,async()=>{if(await confirmAction('Supprimer ce repas ?',m.title)){await write('meal-delete',null,{key:m.key});await render();}},'ghost')+'</div>':'')+(m.starts_at?'<p>'+esc(new Date(m.starts_at).toLocaleString('fr-FR'))+'</p>':'')+'<p>Présents : '+esc(attendance.map(a=>members.find(p=>a.child_id?p.child_id===a.child_id:p.user_id===a.user_id)?.name||'Membre').join(', ')||'Personne pour le moment')+'</p><div class="meal-attendance-actions">'+button(attending?'Je ne viens plus':'Je participe','attend-'+i,async()=>{await write('attend',null,{key:m.key,enabled:!attending});await render();},toggleClass(attending))+kids.map(k=>{const yes=attendance.some(a=>a.child_id===k.child_id);return button((yes?'Retirer ':'Ajouter ')+esc(k.name),'attend-'+i+'-'+k.id,async()=>{await write('attend',null,{key:m.key,child_id:k.child_id,enabled:!yes});await render();},toggleClass(yes));}).join('')+'</div><h3>Qui apporte quoi ?</h3><div class="meal-contributions">'+['Apéro','Entrée','Plat','Dessert'].map((category,j)=>{const c=data.contributions.filter(c=>c.meal_key===m.key&&c.category===category),mine=c.some(c=>c.user_id===user.id);return '<div class="meal-contribution"><div class="meal-contribution-info"><strong>'+esc(category)+'</strong><span>'+esc(c.map(c=>context.members.find(x=>x.id===c.user_id)?.name||'Membre').join(', ')||'À vous de jouer')+'</span></div>'+button(mine?'Je n’apporte plus':'J’apporte','contribution-'+i+'-'+j,async()=>{await write('contribute',null,{key:m.key,category,enabled:!mine});await render();},toggleClass(mine))+'</div>';}).join('')+'</div></article>';}).join('');
  }
