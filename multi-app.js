@@ -9,7 +9,9 @@
  let actions={},forms={};
  const action=(name,fn)=>{actions[name]=fn;return 'data-action="'+name+'"';};
  const button=(label,name,fn,cls='secondary')=>'<button type="button" class="'+cls+'" '+action(name,fn)+'>'+label+'</button>';
- const multipleLists=()=>window.NOEL_STATUS?.multiple_lists===true;
+ const supportsMultipleLists=()=>window.NOEL_STATUS?.multiple_lists===true;
+ const multipleLists=()=>supportsMultipleLists()&&boot.families.length>=2;
+ const mainLists=()=>boot.lists.filter(l=>l.is_primary!==false);
  const listTitle=l=>l.title||'Liste principale';
  const uniqueChildren=lists=>[...new Map(lists.filter(l=>l.child_id).sort((a,b)=>Number(!!a.is_primary)-Number(!!b.is_primary)).map(l=>[l.child_id,l])).values()];
  const relatedLists=l=>boot.lists.filter(x=>x.owner_id===l.owner_id&&x.child_id===l.child_id&&x.id!==l.id);
@@ -28,6 +30,7 @@
   document.querySelector('.family-ornament-photo').classList.toggle('hidden',!user||family?.ornament!=='photo');
   document.querySelector('.eyebrow').textContent=family?'✦\u00a0'+family.name.toLocaleUpperCase('fr-FR')+' · '+(family.year||new Date().getFullYear())+'\u00a0✦':'✦\u00a0NOËL EN FAMILLE\u00a0✦';
   if(!user){$('activeFamily').textContent='';return;}
+  document.querySelector('#mainNav [data-tab=mine] span:last-child').textContent=multipleLists()?'Mes listes':'Ma liste';
   $('who').textContent=boot.account.name;$('myAvatar').innerHTML=avatar(boot.account.avatar);$('activeFamily').textContent=family?.name||'À toi de choisir ta famille';
   for(const key of ['meals','santa'])document.querySelector('#mainNav [data-tab='+key+']').classList.toggle('hidden',!family||family.options?.[key]===false);
   $('adminAccountsTab').classList.toggle('hidden',family?.role!=='admin');
@@ -62,7 +65,7 @@
    else if(page==='create')html=createView();
    else if(page==='account')html=accountView();
    else if(page==='mine'&&multipleLists())html=collectionView();
-   else if(page==='mine'){selected=boot.lists.find(x=>!x.child_id&&x.owner)?.id;page='list';html=await listView();}
+   else if(page==='mine'){selected=mainLists().find(x=>!x.child_id&&x.owner)?.id;page='list';html=await listView();}
    else if(page==='list')html=await listView();
    else if(page==='child-lists'&&multipleLists())html=collectionView(selected);
    else if(page==='children')html=childrenView();
@@ -126,9 +129,11 @@
   return '<section class="panel account-form"><h1>'+(verify?'Vérifier mon adresse':'Choisir un nouveau code personnel')+'</h1><form id="recovery">'+(verify?'<p>Confirme cette adresse pour pouvoir récupérer ton compte.</p>':password('newSecret','Nouveau code personnel')+password('newRepeat','Confirmer le code'))+'<button type="submit">'+(verify?'Vérifier mon adresse':'Enregistrer le nouveau code')+'</button></form></section>';
  }
  function homeView(){
-  const mine=boot.lists,others=context.lists.filter(l=>!l.manage);
-  const cards=lists=>'<div class="people-grid">'+lists.map(l=>'<button type="button" class="person-card" '+action('list-'+l.id,()=>go('list',l.id))+'><span class="avatar">'+avatar(l.avatar)+'</span><span class="person-name">'+esc(l.name)+'</span>'+(multipleLists()?'<span class="muted">'+esc(listTitle(l))+'</span>':'')+'<span class="person-card-bottom"><span>'+l.count+' idée'+(l.count>1?'s':'')+'</span><span aria-hidden="true">›</span></span></button>').join('')+'</div>';
-  const draw=query=>{const q=query.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();const filter=l=>(l.name+(multipleLists()?' '+listTitle(l):'')).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().includes(q);return '<h2>Mes listes</h2><p class="muted">Ajoute des idées sur les listes que tu gères (toi, kids…)</p>'+cards(mine.filter(filter))+'<h2>Toutes les listes ('+others.filter(filter).length+')</h2><p class="muted">Découvre les listes et réserve des idées.</p>'+cards(others.filter(filter))+(others.length?'':'<p>Aucune autre liste partagée pour le moment.</p>');};
+  const mine=multipleLists()?boot.lists:mainLists();
+  const others=context.lists.filter(l=>!l.manage||(!l.owner&&!mine.some(m=>m.id===l.id)));
+  const showTitle=l=>supportsMultipleLists()&&(multipleLists()||!l.manage||!l.owner);
+  const cards=lists=>'<div class="people-grid">'+lists.map(l=>'<button type="button" class="person-card" '+action('list-'+l.id,()=>go('list',l.id))+'><span class="avatar">'+avatar(l.avatar)+'</span><span class="person-name">'+esc(l.name)+'</span>'+(showTitle(l)?'<span class="muted">'+esc(listTitle(l))+'</span>':'')+'<span class="person-card-bottom"><span>'+l.count+' idée'+(l.count>1?'s':'')+'</span><span aria-hidden="true">›</span></span></button>').join('')+'</div>';
+  const draw=query=>{const q=query.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();const filter=l=>(l.name+(showTitle(l)?' '+listTitle(l):'')).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().includes(q);return '<h2>'+(multipleLists()?'Mes listes':'Les listes que je gère')+'</h2><p class="muted">Ajoute des idées sur les listes que tu gères (toi, kids…)</p>'+cards(mine.filter(filter))+'<h2>Toutes les listes ('+others.filter(filter).length+')</h2><p class="muted">Découvre les listes et réserve des idées.</p>'+cards(others.filter(filter))+(others.length?'':'<p>Aucune autre liste partagée pour le moment.</p>');};
   actions.searchBind=()=>{};
   setTimeout(()=>{const input=$('familySearch');if(input)input.oninput=()=>{$('familyLists').innerHTML=draw(input.value);bind();};},0);
   return heading('Cher Père Noël…')+'<label class="family-search">Trouver une liste<input type="search" id="familySearch" placeholder="Prénom ou nom de liste" autocomplete="off"></label><div id="familyLists">'+draw('')+'</div>';
@@ -195,14 +200,15 @@
   const list=await read('list',selected);const destinations=multipleLists()&&list.manage?relatedLists(list):[];if(window.NOEL_STATUS?.gift_preference)list.gifts.sort((a,b)=>Number(!!b.preference)-Number(!!a.preference)||a.title.localeCompare(b.title,'fr'));let editing=null;
   forms.gift=async data=>{await write('gift-save',list.id,{gift_id:editing,title:data.get('title'),description:data.get('description'),url:data.get('url'),...(window.NOEL_STATUS?.gift_preference?{preference:data.get('preference')==='true'?1:0}:{}),...(window.NOEL_STATUS?.second_hand?{second_hand:data.get('second_hand')==='true'}:{})});await refresh();await render();};
   forms.visibility=async(data,form)=>{await write('publish',list.id,{families:data.getAll('families')});await refresh();await render();status('Familles mises à jour.');};
-  let html=heading(multipleLists()?listTitle(list):list.manage?(list.child_id?'Liste de '+list.name:'Ma liste de cadeaux'):'Liste de '+list.name);
+  const showTitle=supportsMultipleLists()&&(multipleLists()||!list.owner);
+  let html=heading(showTitle?listTitle(list):list.manage?(list.child_id?'Liste de '+list.name:'Ma liste de cadeaux'):'Liste de '+list.name);
+  if(showTitle&&(list.child_id||!list.manage||!list.owner))html+='<p class="muted">'+esc(list.name)+'</p>';
   if(multipleLists()){
-   if(list.child_id||!list.manage)html+='<p class="muted">'+esc(list.name)+'</p>';
    if(list.manage)html+=listSettings(list);
    if(list.owner&&list.child_id&&list.families.includes(family.id))html+=childManagers(list);
   }
-  if(list.owner&&(multipleLists()||boot.families.length>1)){html+='<details class="panel list-sharing"><summary>Choisir les familles qui voient cette liste</summary><p>La même liste et les mêmes réservations sont communes aux familles sélectionnées.</p><form id="visibility">'+boot.families.map(f=>check('families',f.name,list.families.includes(f.id),f.id)).join('')+'<button type="submit">Enregistrer</button></form></details>';}
-  else if(list.owner&&list.child_id){html+='<article class="list-sharing"><h2>Visibilité de la liste</h2><form id="visibility">'+check('families','Afficher cette liste dans '+family.name,list.families.includes(family.id),family.id)+'<button type="submit">Enregistrer</button></form></article>';}
+  if(list.owner&&boot.families.length>1){html+='<details class="panel list-sharing"><summary>Choisir les familles qui voient cette liste</summary><p>La même liste et les mêmes réservations sont communes aux familles sélectionnées.</p><form id="visibility">'+boot.families.map(f=>check('families',f.name,list.families.includes(f.id),f.id)).join('')+'<button type="submit">Enregistrer</button></form></details>';}
+  else if(list.owner&&(list.child_id||supportsMultipleLists())){html+='<article class="list-sharing"><h2>Visibilité de la liste</h2><form id="visibility">'+check('families','Afficher cette liste dans '+family.name,list.families.includes(family.id),family.id)+'<button type="submit">Enregistrer</button></form></article>';}
 
   if(!list.manage)html+='<p class="gift-privacy-note">🎁 Surprise garantie ! Le destinataire ne voit pas les cadeaux réservés.</p>';
   if(list.manage)html+='<details class="panel add-form" id="giftComposer" '+(!list.gifts.length?'open':'')+'><summary>Ajouter une idée</summary><form id="gift">'+giftFields()+'<button type="submit" id="giftSubmit">Ajouter l’idée</button></form></details>';
@@ -238,8 +244,8 @@
  }
  function childrenView(){
   forms.child=async data=>{const r=await write('child-create',null,{name:data.get('name')});let publicationError=null;if(data.get('publish')==='true'){try{await write('publish',r.id,{families:[family.id]});}catch(e){publicationError=e;}}await refresh();await go('list',r.id);if(publicationError)status('L’enfant est créé, mais sa liste n’a pas pu être partagée : '+publicationError.message,true);};
-  const kids=uniqueChildren(boot.lists);
-  return heading('Mes enfants',multipleLists()?'': 'Une seule liste par enfant, à partager avec les familles de ton choix.')+'<article><form id="child"><label>Prénom de l’enfant<input name="name" required maxlength="60"></label>'+check('publish','Afficher sa liste dans '+family.name,true,'true')+'<button type="submit">Ajouter un enfant</button></form></article>'+kids.map(l=>{
+  const kids=uniqueChildren(multipleLists()?boot.lists:mainLists());
+  return heading('Mes enfants','')+'<article><form id="child"><label>Prénom de l’enfant<input name="name" required maxlength="60"></label>'+check('publish','Afficher sa liste dans '+family.name,true,'true')+'<button type="submit">Ajouter un enfant</button></form></article>'+kids.map(l=>{
    const manage=button(multipleLists()?'Gérer ses listes':'Gérer sa liste','child-'+l.id,()=>multipleLists()?go('child-lists',l.child_id):go('list',l.id));
    const ownerActions=l.owner?button('Modifier son profil','child-edit-'+l.id,()=>childEdit(l),'ghost')+button('Supprimer l’enfant','child-delete-'+l.id,async()=>{if(await confirmAction('Supprimer cet enfant ?', 'Les listes de '+l.name+' seront supprimées dans toutes les familles.')){await write('child-delete',l.id);await refresh();await render();}},'ghost child-remove'):'';
    const sharing=l.owner&&!multipleLists()?childManagers(l):l.owner?'':'<p class="muted">Liste partagée avec moi.</p>';
